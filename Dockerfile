@@ -21,9 +21,18 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 RUN npx --yes playwright@latest install-deps chromium \
     && rm -rf /var/lib/apt/lists/*
 
-# Claude Code CLI — CACHEBUST invalidates this layer to force an update (see run.sh --update)
-ARG CACHEBUST=1
-RUN npm install -g @anthropic-ai/claude-code
+# Claude Code CLI. run.sh resolves the latest published version and passes it here, so this
+# layer is cache-hit while the version is unchanged and rebuilt automatically when a new one
+# ships. Keeping the CLI current matters: model aliases (`opus`, `sonnet`) are resolved by the
+# CLI, so a stale image silently keeps selecting the previous generation of models.
+ARG CLAUDE_VERSION=latest
+RUN npm install -g "@anthropic-ai/claude-code@${CLAUDE_VERSION}"
+LABEL claude.version="${CLAUDE_VERSION}"
+
+# The in-container auto-updater can never succeed (npm -g is root-owned, the agent user is not)
+# and its downloads would be discarded with the container anyway — the image is the update
+# mechanism. Disable it so no launch wastes time on a failing update.
+ENV DISABLE_AUTOUPDATER=1
 
 # Non-root user: --dangerously-skip-permissions refuses to run as root
 RUN useradd -m -s /bin/bash agent

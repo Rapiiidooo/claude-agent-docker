@@ -12,7 +12,8 @@ on the machine.
 ./run.sh . -p "run the tests and fix the failures"   # non-interactive
 ```
 
-On first launch the image builds automatically (`docker build -t claude-agent .`).
+On first launch the image builds automatically (`docker build -t claude-agent .`), and every
+later launch keeps claude on the latest published version — see [Updating claude](#updating-claude).
 
 ## Recommended alias
 
@@ -90,16 +91,40 @@ are downloaded once and reused across runs and projects. Reset with
 
 ## Updating claude
 
-The CLI is frozen into the image at build time (no self-update possible in a disposable
-container). Two mechanisms:
+The CLI is frozen into the image at build time (the in-container auto-updater is disabled via
+`DISABLE_AUTOUPDATER=1`: it cannot write to the root-owned `npm -g` as the `agent` user, and its
+download would be discarded with the container anyway). The image *is* the update mechanism:
 
-- **Auto**: on each launch, if the image is older than 2 days (`MAX_AGE_DAYS` in
-  `run.sh`), the npm layer is rebuilt before starting.
+- **Auto**: every launch resolves the latest version published on npm and compares it with the
+  `claude.version` label of the image. Identical → nothing happens (a label read, no container
+  start). Different → the `npm install` layer is rebuilt on that exact version first. Offline,
+  the existing image is used with a warning on stderr.
 - **Manual**:
 
 ```bash
 ./run.sh --update    # or: cagent --update
 ```
 
-This rebuilds only the `npm install` layer (via the `CACHEBUST` build arg); the apt
-layers below stay cached. Auth is untouched (separate volume).
+Only the `npm install` layer is rebuilt (via the `CLAUDE_VERSION` build arg); the apt layers
+below stay cached. Auth is untouched (separate volume).
+
+## Model selection
+
+The model is picked with `/model` inside the session and persisted in the `claude-agent-config`
+volume (`settings.json`), so the choice survives a relaunch — as an alias (`opus`, `sonnet`)
+rather than a fixed id.
+
+**Aliases are resolved by the CLI, which is why the image must stay current.** An image left on
+an older claude keeps mapping `opus` to the previous generation of models, so a session started
+after choosing Opus 5 would come back on Opus 4.8 with no error and no clue. That is what the
+version check above prevents.
+
+To pin a specific model instead of relying on the alias, export it before launching:
+
+```bash
+export ANTHROPIC_MODEL=claude-opus-5[1m]     # passed to the container when set
+cagent
+```
+
+Note that this overrides `/model` for every session, so leave it unset unless a pin is really
+what you want.
